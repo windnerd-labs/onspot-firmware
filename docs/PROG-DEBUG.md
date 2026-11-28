@@ -52,7 +52,7 @@ touch: the board keeps its identity across updates.
 
 ## 3. Build & flash from source
 
-This is an **Arduino** project for an **STM32G0K8Ux** microcontroller. The sketch entry point is [`onspot-firmware.ino`](../onspot-firmware.ino); all sources live alongside it in the repo root.
+This is an **Arduino** project for an **STM32G031G8U3** microcontroller. The sketch entry point is [`onspot-firmware.ino`](../onspot-firmware.ino); all sources live alongside it in the repo root.
 Programming is done through the classic STM32 serial bootloader.
 
 ### Prerequisites
@@ -67,9 +67,11 @@ Programming is done through the classic STM32 serial bootloader.
 ### Steps
 
 1. Open `onspot-firmware.ino` in the Arduino IDE.
-2. Select **STM32 MCU-based boards** under *Tools → Board*.
-3. Select **STM32G0K8Ux** board under *Tools → Board → STM32 boards*, and the
-   correct upload method (STM32CubeProgrammer serial).
+2. Select *Tools → Board → STM32 boards groups → Generic STM32G0 series*.
+3. Select *Tools → Board part number → **Generic G031G8Ux*** and *Tools →
+   Upload method → **STM32CubeProgrammer (Serial)***.
+   Set *Tools → Optimize → **Smallest (-Os) with LTO***: without LTO the
+   firmware overflows the 64 KB flash.
 4. Put the board in bootloader mode (see [above](#entering-bootloader-mode)).
 5. Click **Upload**.
 
