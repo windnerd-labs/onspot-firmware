@@ -4,6 +4,7 @@
 void ModemStateMachine::waitFixed(Modem_steps next_step, uint16_t time_to_wait) {
   expected_response = nullptr;
   expected_response_received = false;
+  error_received = false;
   wait_mode = WAIT_TIMED;
   last_step_time = millis();
   timeout_ms = time_to_wait;
@@ -13,14 +14,17 @@ void ModemStateMachine::waitFixed(Modem_steps next_step, uint16_t time_to_wait) 
 void ModemStateMachine::waitForResponse(const char* expected,
                                         uint16_t timeout,
                                         Modem_steps success_step,
-                                        Modem_steps timeout_step) {
+                                        Modem_steps timeout_step,
+                                        Modem_steps error_step) {
   expected_response = expected;
   expected_response_received = false;
+  error_received = false;
   wait_mode = WAIT_RESPONSE;
   last_step_time = millis();
   timeout_ms = timeout;
   step_when_success = success_step;
   step_when_timeout = timeout_step;
+  step_when_error = error_step;
 }
 
 void ModemStateMachine::setCurrent(Modem_steps s) {
@@ -30,6 +34,7 @@ void ModemStateMachine::setCurrent(Modem_steps s) {
   timeout_ms = 0;
   expected_response = nullptr;
   expected_response_received = false;
+  error_received = false;
 }
 
 bool ModemStateMachine::shouldExecute() {
@@ -40,23 +45,17 @@ bool ModemStateMachine::shouldExecute() {
 
   // WAIT_RESPONSE
   if (expected_response_received) {
-    expected_response = nullptr;
-    expected_response_received = false;
-    current_step = step_when_success;
-    wait_mode = WAIT_TIMED;
-    last_step_time = 0;
-    timeout_ms = 0;
+    setCurrent(step_when_success);
     return true;
   }
 
-  bool is_timeout_expired = (millis() - last_step_time) > timeout_ms;
-  if (is_timeout_expired) {
-    current_step = step_when_timeout;
-    expected_response = nullptr;
-    expected_response_received = false;
-    wait_mode = WAIT_TIMED;
-    last_step_time = 0;
-    timeout_ms = 0;
+  if (error_received) {
+    setCurrent(step_when_error);
+    return true;
+  }
+
+  if ((millis() - last_step_time) > timeout_ms) {
+    setCurrent(step_when_timeout);
     return true;
   }
 
@@ -64,7 +63,10 @@ bool ModemStateMachine::shouldExecute() {
 }
 
 void ModemStateMachine::onLineReceived(const char* line) {
-  if (expected_response != nullptr && strstr(line, expected_response)) {
+  if (expected_response == nullptr) return;
+  if (strstr(line, expected_response)) {
     expected_response_received = true;
+  } else if (strstr(line, "ERROR")) {
+    error_received = true;
   }
 }

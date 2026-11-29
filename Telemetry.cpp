@@ -90,6 +90,7 @@ static const char* stepName(Modem_steps s) {
     case REQUEST_CPSI: return "REQUEST_CPSI";
     case TERMINATE_HTTP: return "TERMINATE_HTTP";
     case INIT: return "INIT";
+    case INIT_RETRY_DELAY: return "INIT_RETRY";
     case INIT_RETRY: return "INIT_RETRY";
     case SET_URL: return "SET_URL";
     case SET_HEADERS: return "SET_HEADERS";

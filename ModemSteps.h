@@ -15,6 +15,7 @@ enum Modem_steps {
   REQUEST_CPSI,
   TERMINATE_HTTP,
   INIT,
+  INIT_RETRY_DELAY,  // pause before retrying a HTTPINIT that returned ERROR
   INIT_RETRY,
   SET_URL,
   SET_HEADERS,

@@ -11,11 +11,13 @@ public:
 
   // Wait for `expected` to appear in a received line, or for `timeout` ms.
   // On match: transition to step_when_success. On timeout: transition to
-  // step_when_timeout.
+  // step_when_timeout. On an "ERROR" line ("ERROR", "+CME ERROR: ..."):
+  // transition to step_when_error at once.
   void waitForResponse(const char* expected,
                        uint16_t timeout,
                        Modem_steps step_when_success,
-                       Modem_steps step_when_timeout);
+                       Modem_steps step_when_timeout,
+                       Modem_steps step_when_error);
 
   // True when the current wait is satisfied; updates current_step accordingly.
   bool shouldExecute();
@@ -34,9 +36,11 @@ private:
   Modem_steps   current_step               = OFF;
   Modem_steps   step_when_success          = OFF;
   Modem_steps   step_when_timeout          = OFF;
+  Modem_steps   step_when_error            = OFF;
   WaitMode      wait_mode                  = WAIT_TIMED;
   const char*   expected_response          = nullptr;
   bool          expected_response_received = false;
+  bool          error_received             = false;
   unsigned long last_step_time             = 0;
   unsigned long timeout_ms                 = 0;
 };

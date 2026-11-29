@@ -35,7 +35,7 @@
 #define MCU_RESET_TIMEOUT_MN 60  // last-resort: full MCU reset if no upload succeeds for this long
 #define MCU_RESET_MIN_CYCLES 4   // + half a period: leaves room for a cycle after the modem reset
 #define MAX_UPLOAD_SPAN_MN 20     // WTP-bin limit (flag bit 3) and anemometer rolling buffer length
-#define SOFT_VERSION "0.2.0"
+#define SOFT_VERSION "0.2.1"
 
 // Hibernation (operator running mode, or battery below HIBERNATE_BELOW_V in
 // PowerManager.cpp): modem off, MCU stopped, then a reset after a delay.
@@ -45,6 +45,10 @@ static_assert(HIBERNATE_HOURS >= 1 && HIBERNATE_HOURS <= HIBERNATE_MAX_HOURS, "H
 //#define HIBERNATE_TEST_WAKEUPS 30  // bench tests: hibernate 30 wakeups (60 s) whatever the delay
 #define MODEM_OFF_TIMEOUT_MS 15000  // hibernate anyway if the modem is still on after this
 #define MODEM_OFF_RETRY_MS 5000     // AT+CPOF resent at this pace, a first one can be lost to UART sleep
+// HTTPINIT can block for ~12 s (modem internal timeout) when the data bearer
+// doesn't come up; answers past our timeout would land on the next command
+#define HTTP_INIT_TIMEOUT_MS 13000
+#define HTTP_INIT_RETRY_DELAY_MS 1000  // after a HTTPTERM, a first HTTPINIT can return ERROR
 
 //#define APN "hologram"
 
@@ -237,23 +241,24 @@ void processModemStateMachine() {
           LOG(LOG_I, "SYS", "modem=power_on");
           A7670_manager.powerOnOrReset();
           // +CGEV: ME PDN ACT indicates the PDP data context is active;
-          sm.waitForResponse("+CGEV:", 30000, START_FROM_OFF, START_FROM_OFF);
+          sm.waitForResponse("+CGEV:", 30000, START_FROM_OFF, START_FROM_OFF, START_FROM_OFF);
         } else {
           sm.setCurrent(SLEEP);
         }
         break;
       }
 
-      sendCommandToModem("AT");
-      sm.waitForResponse("OK", 2000, START_FROM_ON, START_FROM_ON);
+      // Echo off (ATE0) at every cycle, a modem reset turns it back on.
+      sendCommandToModem("ATE0");
+      sm.waitForResponse("OK", 2000, START_FROM_ON, START_FROM_ON, START_FROM_ON);
       break;
 
     case START_FROM_OFF:
-
+      sendCommandToModem("ATE0");
 #ifdef APN
-      sm.waitFixed(SET_APN, 0);
+      sm.waitForResponse("OK", 1000, SET_APN, SET_APN, SET_APN);
 #else
-      sm.waitFixed(ENABLE_TIME, 0);
+      sm.waitForResponse("OK", 1000, ENABLE_TIME, ENABLE_TIME, ENABLE_TIME);
 #endif
       break;
 
@@ -262,59 +267,65 @@ void processModemStateMachine() {
       char buffer[64];
       sprintf(buffer, "AT+CGDCONT=1,\"IP\",\"%s\"", APN);
       sendCommandToModem(buffer);
-      sm.waitForResponse("OK", 5000, ENABLE_TIME, ENABLE_TIME);
+      sm.waitForResponse("OK", 5000, ENABLE_TIME, ENABLE_TIME, ENABLE_TIME);
       break;
 
 #endif
     case ENABLE_TIME:
       sendCommandToModem("AT+CTZU=1");
-      sm.waitForResponse("OK", 1000, REQUEST_FW_VERSION, REQUEST_FW_VERSION);
+      sm.waitForResponse("OK", 1000, REQUEST_FW_VERSION, REQUEST_FW_VERSION, REQUEST_FW_VERSION);
       break;
 
     case REQUEST_FW_VERSION:
       sendCommandToModem("AT+CGMR");
-      sm.waitForResponse("+CGMR", 1000, REQUEST_TIME, REQUEST_TIME);  // response parsed in A7670manager
+      sm.waitForResponse("+CGMR", 1000, REQUEST_TIME, REQUEST_TIME, REQUEST_TIME);  // response parsed in A7670manager
       break;
 
     case START_FROM_ON:
     case REQUEST_TIME:
       sendCommandToModem("AT+CCLK?");
-      sm.waitForResponse("+CCLK", 1000, REQUEST_RSSI, REQUEST_RSSI);  // response parsed in A7670manager
+      sm.waitForResponse("+CCLK", 1000, REQUEST_RSSI, REQUEST_RSSI, REQUEST_RSSI);  // response parsed in A7670manager
       break;
 
     case REQUEST_RSSI:
       sendCommandToModem("AT+CSQ");
-      sm.waitForResponse("+CSQ", 1000, REQUEST_CPSI, REQUEST_CPSI);  // response parsed in A7670manager
+      sm.waitForResponse("+CSQ", 1000, REQUEST_CPSI, REQUEST_CPSI, REQUEST_CPSI);  // response parsed in A7670manager
       break;
 
     case REQUEST_CPSI:
       sendCommandToModem("AT+CPSI?");
-      sm.waitForResponse("+CPSI", 1000, TERMINATE_HTTP, TERMINATE_HTTP);  // response parsed in A7670manager
+      sm.waitForResponse("+CPSI", 1000, TERMINATE_HTTP, TERMINATE_HTTP, TERMINATE_HTTP);  // response parsed in A7670manager
       break;
 
-    case TERMINATE_HTTP:
+    case TERMINATE_HTTP:  // ERROR when no HTTP session is open, expected
       sendCommandToModem("AT+HTTPTERM");
-      sm.waitForResponse("OK", 1000, INIT, INIT);
+      sm.waitForResponse("OK", 1000, INIT, INIT, INIT);
       break;
 
     case INIT:
       sendCommandToModem("AT+HTTPINIT");
-      sm.waitForResponse("OK", 2000, SET_URL, INIT_RETRY);
+      sm.waitForResponse("OK", HTTP_INIT_TIMEOUT_MS, SET_URL, ON_FAILED, INIT_RETRY_DELAY);
       break;
 
-    case INIT_RETRY:  // sometimes a first HTTPINIT command returns error but retrying works
+    case INIT_RETRY_DELAY:
+      sm.waitFixed(INIT_RETRY, HTTP_INIT_RETRY_DELAY_MS);
+      break;
+
+    // From here, a timeout may leave the modem busy with the command: stop the
+    // cycle rather than send it more
+    case INIT_RETRY:
       sendCommandToModem("AT+HTTPINIT");
-      sm.waitForResponse("OK", 2000, SET_URL, SET_URL);
+      sm.waitForResponse("OK", HTTP_INIT_TIMEOUT_MS, SET_URL, ON_FAILED, ON_FAILED);
       break;
 
     case SET_URL:
       sendCommandToModem("AT+HTTPPARA=\"URL\",\"http://wtp.windnerd.net/bin\"");
-      sm.waitForResponse("OK", 2000, SET_APPLICATION_TYPE, SET_APPLICATION_TYPE);
+      sm.waitForResponse("OK", 2000, SET_APPLICATION_TYPE, ON_FAILED, ON_FAILED);
       break;
 
     case SET_APPLICATION_TYPE:
       sendCommandToModem("AT+HTTPPARA=\"CONTENT\",\"application/octet-stream\"");
-      sm.waitForResponse("OK", 1000, SET_HEADERS, SET_HEADERS);
+      sm.waitForResponse("OK", 1000, SET_HEADERS, ON_FAILED, ON_FAILED);
       break;
     case SET_HEADERS:
       {
@@ -358,18 +369,18 @@ void processModemStateMachine() {
         char buffer[32];
         sprintf(buffer, "AT+HTTPDATA=%d,10000", Wtp_payload.calculatePayloadLength());
         sendCommandToModem(buffer);
-        sm.waitForResponse("DOWNLOAD", 5000, SET_DATA, ON_FAILED);
+        sm.waitForResponse("DOWNLOAD", 5000, SET_DATA, ON_FAILED, ON_FAILED);
         break;
       }
 
     case SET_DATA:
       Wtp_payload.sendPayload(&SerialA7670);
-      sm.waitForResponse("OK", 2000, POST, ON_FAILED);
+      sm.waitForResponse("OK", 2000, POST, ON_FAILED, ON_FAILED);
       break;
 
     case POST:
       sendCommandToModem("AT+HTTPACTION=1");                            // perform POST request
-      sm.waitForResponse("+HTTPACTION:", 8000, ON_SUCCESS, ON_FAILED);  // response parsed in A7670manager
+      sm.waitForResponse("+HTTPACTION:", 8000, ON_SUCCESS, ON_FAILED, ON_FAILED);  // response parsed in A7670manager
       break;
 
     case ON_SUCCESS:
@@ -400,7 +411,7 @@ void processModemStateMachine() {
         sprintf(buffer, "AT+HTTPREAD=0,%u", (unsigned)WtpBinaryPayload::REPLY_SIZE);
         sendCommandToModem(buffer);
         // body bytes are captured raw between "+HTTPREAD: 22" and "+HTTPREAD: 0"
-        sm.waitForResponse("+HTTPREAD: 0", 3000, APPLY_REPLY, GO_SLEEP);
+        sm.waitForResponse("+HTTPREAD: 0", 3000, APPLY_REPLY, GO_SLEEP, GO_SLEEP);
         break;
       }
 
@@ -589,11 +600,12 @@ void loop() {
 
   // put the MCU to sleep, the WindNerd Core library uses a timer interrupt to wake it up automatically every 100ms
   // Main regulator: the low-power regulator would switch the MCU to Low-power run mode
-  // (PWR_CR1_LPR), which is limited to SYSCLK <= 2 MHz (RM0444), and SYSCLK is 8 MHz
+  // (PWR_CR1_LPR), which is limited to SYSCLK <= 2 MHz (RM0444), and SYSCLK is 16 MHz
   HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);
 }
 
-// this is an override to set the SYS clock at 8MHz in order to reduce power consumption
+// this is an override to set the SYS clock at 16MHz (HSI undivided). 8 MHz drew less current, but
+// the modem UART dropped received bytes at 115200 baud
 // this code was generated by STM32CubeMx
 void SystemClock_Config(void) {
   RCC_OscInitTypeDef RCC_OscInitStruct = { 0 };
@@ -608,7 +620,7 @@ void SystemClock_Config(void) {
      */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
   RCC_OscInitStruct.HSIState = RCC_HSI_ON;
-  RCC_OscInitStruct.HSIDiv = RCC_HSI_DIV2;
+  RCC_OscInitStruct.HSIDiv = RCC_HSI_DIV1;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK) {
