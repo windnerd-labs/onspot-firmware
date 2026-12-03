@@ -35,7 +35,7 @@
 #define MCU_RESET_TIMEOUT_MN 60  // last-resort: full MCU reset if no upload succeeds for this long
 #define MCU_RESET_MIN_CYCLES 4   // + half a period: leaves room for a cycle after the modem reset
 #define MAX_UPLOAD_SPAN_MN 20     // WTP-bin limit (flag bit 3) and anemometer rolling buffer length
-#define SOFT_VERSION "0.2.1"
+#define SOFT_VERSION "0.2.2"
 
 // Hibernation (operator running mode, or battery below HIBERNATE_BELOW_V in
 // PowerManager.cpp): modem off, MCU stopped, then a reset after a delay.
@@ -294,12 +294,13 @@ void processModemStateMachine() {
 
     case REQUEST_CPSI:
       sendCommandToModem("AT+CPSI?");
-      sm.waitForResponse("+CPSI", 1000, TERMINATE_HTTP, TERMINATE_HTTP, TERMINATE_HTTP);  // response parsed in A7670manager
+      sm.waitForResponse("+CPSI", 1000, CHECK_SESSION, CHECK_SESSION, CHECK_SESSION);  // response parsed in A7670manager
       break;
 
-    case TERMINATE_HTTP:  // ERROR when no HTTP session is open, expected
-      sendCommandToModem("AT+HTTPTERM");
-      sm.waitForResponse("OK", 1000, INIT, INIT, INIT);
+    // ERROR means no session is already open
+    case CHECK_SESSION:
+      sendCommandToModem("AT+HTTPPARA=\"URL\",\"http://wtp.windnerd.net/bin\"");
+      sm.waitForResponse("OK", 2000, SET_APPLICATION_TYPE, ON_FAILED, INIT);
       break;
 
     case INIT:
@@ -393,15 +394,23 @@ void processModemStateMachine() {
       if (A7670_manager.http_action_result == 200
           && A7670_manager.http_body_length == WtpBinaryPayload::REPLY_SIZE) {
         sm.waitFixed(READ_REPLY, 0);
-      } else {
+      } else if (A7670_manager.http_action_result == 200) {
         sm.waitFixed(GO_SLEEP, 0);
+      } else {
+        sm.waitFixed(TERMINATE_HTTP, 0);  // 7xx: the session may be stale
       }
       break;
 
     case ON_FAILED:
       LOG(LOG_W, "NET", "cycle=failed http=%d", A7670_manager.http_action_result);
       telemetry.onCycleResult(A7670_manager.http_action_result);
-      sm.waitFixed(GO_SLEEP, 0);
+      sm.waitFixed(TERMINATE_HTTP, 0);
+      break;
+
+    // ERROR when no session is open, expected
+    case TERMINATE_HTTP:
+      sendCommandToModem("AT+HTTPTERM");
+      sm.waitForResponse("OK", 1000, GO_SLEEP, GO_SLEEP, GO_SLEEP);
       break;
 
     case READ_REPLY:

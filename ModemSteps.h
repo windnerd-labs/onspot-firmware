@@ -13,7 +13,7 @@ enum Modem_steps {
   REQUEST_TIME,
   REQUEST_RSSI,
   REQUEST_CPSI,
-  TERMINATE_HTTP,
+  CHECK_SESSION,  // reuse the HTTP session left open by the previous cycle
   INIT,
   INIT_RETRY_DELAY,  // pause before retrying a HTTPINIT that returned ERROR
   INIT_RETRY,
@@ -22,6 +22,7 @@ enum Modem_steps {
   SET_APPLICATION_TYPE,
   SET_DATA,
   POST,
+  TERMINATE_HTTP,  // after a failure, so the next cycle starts on a fresh session
   ON_SUCCESS,
   ON_FAILED,
   READ_REPLY,   // fetch the running-mode frame from the HTTP body
